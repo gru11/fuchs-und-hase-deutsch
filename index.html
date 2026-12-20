@@ -335,6 +335,8 @@ footer{color:var(--soft);font-size:13px;padding:20px 0 30px}
 <script src="grammar.js"></script>
 <script src="stories.js"></script>
 <script src="exam.js"></script>
+<script src="config.js"></script>
+<script src="vendor/supabase.js" defer></script>
 <script src="jokes.js"></script>
 <script src="grammar-a2.js"></script>
 <script src="stories-a2.js"></script>
@@ -512,7 +514,7 @@ try{S=Object.assign(fresh(),JSON.parse(localStorage.getItem(LS)||'null')||{})}ca
 normS();
 const save=()=>{S.upd=Date.now();try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){}
  clearTimeout(saveT);saveT=setTimeout(()=>{if(db&&uid)db.doc(`data/users/${uid}/app/progress`).set({json:JSON.stringify(S)}).catch(()=>{})},1200);
- window.claude?.hot?.snapshot?.(()=>({S}))};
+ window.claude?.hot?.snapshot?.(()=>({S}));syncSoon()};
 (async()=>{try{
  const u=await window.claude?.use?.('user');const d=await window.claude?.use?.('db');if(!u||!d)return;
  uid=await u.id();db=d;if(!uid)return;
@@ -520,6 +522,54 @@ const save=()=>{S.upd=Date.now();try{localStorage.setItem(LS,JSON.stringify(S))}
  if(snap.exists){const r=JSON.parse(snap.data().json||'{}');if((r.upd||0)>(S.upd||0)){S=Object.assign(fresh(),r);normS();try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){}if((S.lvl||'a1')!==lvl&&!game&&LVD[S.lvl||'a1'])loadLevel(S.lvl||'a1');else if(!game)renderHome();topbar()}}
  else if(S.upd)save();
 }catch(e){}})();
+/* ---------- cloud sync (Supabase): sign in with an emailed code or link, progress merged across devices ---------- */
+let sb=null,sbUser=null,syncT=0,syncing=false,lastSync=0,syncMsg='';
+const CFG=window.SYNC_CFG||{};
+const mergeS=(a,b)=>{const A=a||{},B=b||{};const newer=(A.upd||0)>=(B.upd||0)?A:B;
+ const deep=(x,y)=>{if(x===undefined)return y;if(y===undefined)return x;
+  if(typeof x==='number'&&typeof y==='number')return Math.max(x,y);
+  if(Array.isArray(x)&&Array.isArray(y)){const seen=new Set(),o=[];for(const v of [...x,...y]){const k=JSON.stringify(v);if(!seen.has(k)){seen.add(k);o.push(v)}}return o}
+  if(x&&y&&typeof x==='object'&&typeof y==='object'){const o={};for(const k of new Set([...Object.keys(x),...Object.keys(y)]))o[k]=deep(x[k],y[k]);return o}
+  return x};
+ const o=deep(A,B);
+ const srs={};for(const k of new Set([...Object.keys(A.srs||{}),...Object.keys(B.srs||{})])){const p=(A.srs||{})[k],q=(B.srs||{})[k];
+  srs[k]=!p?q:!q?p:(p[1]!==q[1]?(p[1]>q[1]?p:q):(p[0]>=q[0]?p:q))}
+ o.srs=srs;
+ const lastSide=(A.last||-1)!==(B.last||-1)?((A.last||-1)>(B.last||-1)?A:B):((A.streak||0)>=(B.streak||0)?A:B);o.last=lastSide.last;o.streak=lastSide.streak;
+ const daySide=(A.todayN||-1)!==(B.todayN||-1)?((A.todayN||-1)>(B.todayN||-1)?A:B):((A.todayXp||0)>=(B.todayXp||0)?A:B);o.todayN=daySide.todayN;o.todayXp=daySide.todayXp;
+ o.set=newer.set||o.set;o.lvl=newer.lvl||o.lvl;o.upd=Math.max(A.upd||0,B.upd||0);return o};
+const sameS=(x,y)=>{const f=v=>{const c={...v};delete c.upd;return JSON.stringify(c)};return f(x)===f(y)};
+function syncSoon(){if(!sb||!sbUser)return;clearTimeout(syncT);syncT=setTimeout(syncNow,4000)}
+async function syncNow(){if(!sb||!sbUser||syncing||!navigator.onLine)return;syncing=true;
+ try{const {data,error}=await sb.from('progress').select('data').eq('user_id',sbUser.id).maybeSingle();if(error)throw error;
+  const remote=data&&data.data;const merged=remote?mergeS(S,remote):S;
+  if(!sameS(merged,S)){S=Object.assign(fresh(),merged);normS();try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){}
+   if(!game){if((S.lvl||'a1')!==lvl&&LVD[S.lvl||'a1'])loadLevel(S.lvl||'a1');else renderHome()}topbar()}
+  if(!remote||!sameS(merged,remote)){const {error:e2}=await sb.from('progress').upsert({user_id:sbUser.id,data:merged,updated_at:new Date().toISOString()});if(e2)throw e2}
+  lastSync=Date.now();syncMsg=''}catch(e){syncMsg='Sync failed: '+(e.message||e)}finally{syncing=false;syncUI()}}
+function syncUI(){const box=document.getElementById('syncBox');if(!box)return;
+ if(!sb){box.innerHTML='<small>Cloud sync is not set up in this version.</small>';return}
+ if(sbUser){box.innerHTML=`<small>Signed in as <b>${esc(sbUser.email||'')}</b>. ${syncing?'Syncing…':lastSync?'Last synced '+new Date(lastSync).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})+'.':''} ${esc(syncMsg)}</small><div class="lbtns" style="margin-top:8px;justify-content:flex-end"><button type="button" class="ghost" id="syncGo">Sync now</button><button type="button" class="ghost" id="syncOut">Sign out</button><button type="button" class="ghost" id="syncDel">Delete cloud copy</button></div>`;
+  $('syncGo').onclick=()=>syncNow();$('syncOut').onclick=async()=>{await sb.auth.signOut();sbUser=null;syncUI()};
+  $('syncDel').onclick=async e=>{if(e.target.dataset.sure!=='1'){e.target.dataset.sure='1';e.target.textContent='Tap again to delete';return}
+   const {error}=await sb.from('progress').delete().eq('user_id',sbUser.id);syncMsg=error?'Could not delete: '+error.message:'Cloud copy deleted. Progress on this device is kept.';await sb.auth.signOut();sbUser=null;syncUI()};return}
+ box.innerHTML=`<small>Sign in with your email to keep your progress in sync on all your devices. We only store your email address and your learning progress.</small>
+ <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><input type="email" id="syncEmail" placeholder="you@example.com" autocomplete="email" style="flex:1 1 180px;font:16px Nunito;padding:8px;border-radius:10px;border:2px solid var(--line);background:var(--card);color:var(--ink)"><button type="button" class="ghost" id="syncSend">Email me a code</button></div>
+ <div id="syncCodeRow" hidden style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><input inputmode="numeric" id="syncCode" placeholder="Code from the email" autocomplete="one-time-code" style="flex:1 1 140px;font:16px Nunito;padding:8px;border-radius:10px;border:2px solid var(--line);background:var(--card);color:var(--ink)"><button type="button" class="primary" id="syncVerify">Sign in</button></div>
+ <small id="syncNote">${esc(syncMsg)}</small>`;
+ $('syncSend').onclick=async()=>{const email=$('syncEmail').value.trim();if(!/^\S+@\S+\.\S+$/.test(email)){$('syncNote').textContent='Please enter your email address.';return}
+  $('syncSend').disabled=true;const {error}=await sb.auth.signInWithOtp({email,options:{emailRedirectTo:location.origin+location.pathname,shouldCreateUser:true}});$('syncSend').disabled=false;
+  if(error){$('syncNote').textContent='Could not send the email: '+error.message;return}
+  $('syncCodeRow').hidden=false;$('syncCodeRow').style.display='flex';$('syncNote').textContent='Check your inbox. Type the code here, or open the link in the email on this device.';$('syncCode').focus()};
+ $('syncVerify').onclick=async()=>{const email=$('syncEmail').value.trim(),token=$('syncCode').value.replace(/\s/g,'');
+  const {data,error}=await sb.auth.verifyOtp({email,token,type:'email'});if(error){$('syncNote').textContent='That code did not work: '+error.message;return}
+  sbUser=data.user;syncUI();syncNow()}}
+function initSync(){if(!CFG.url||!CFG.key||!window.supabase)return;
+ try{sb=window.supabase.createClient(CFG.url,CFG.key,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true,flowType:'implicit',storageKey:'fh-auth'}})}catch(e){sb=null;return}
+ sb.auth.getSession().then(({data})=>{sbUser=data.session?.user||null;syncUI();if(sbUser)syncNow()});
+ sb.auth.onAuthStateChange((ev,session)=>{const was=sbUser;sbUser=session?.user||null;if(sbUser&&!was){syncUI();syncNow()}else syncUI()});
+ addEventListener('online',()=>syncNow());document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')syncNow()})}
+addEventListener('DOMContentLoaded',initSync);
 /* ---------- voices: recorded voices + the device's own German voices ---------- */
 /* recorded voices: audio/<m|f>/<hash>.mp3, list of available hashes in audio/<m|f>.json */
 const REC=typeof Audio!=='undefined';
@@ -1142,6 +1192,7 @@ function openSettings(){const s=S.set;lastFocus=document.activeElement;
  <label class="srow"><span><b>Daily XP goal</b></span><select id="setGoal">${[20,50,100,150,200].map(g=>`<option ${g===s.goal?'selected':''}>${g}</option>`).join('')}</select></label>
  ${[['vNick','Stefan\'s voice','The teacher: words, sentences and his lines'],['vJudy','Yulu\'s voice','Yulu and the other female characters']].map(([k,n,d])=>`<label class="srow wide"><span><b>${n}</b><small>${d}</small></span><span style="display:flex;gap:8px;align-items:center"><select data-voice="${k}" style="max-width:190px"><optgroup label="Recorded voices"><option value="r:m" ${s[k]==='r:m'?'selected':''}>Male (Stefan)</option><option value="r:f" ${s[k]==='r:f'?'selected':''}>Female (Yulu)</option></optgroup>${sysV.length?`<optgroup label="This device's German voices">${sysV.map(v=>`<option value="s:${esc(v.name)}" ${s[k]==='s:'+v.name?'selected':''}>${esc(v.name.replace(/\s*\(.*\)$/,''))}</option>`).join('')}</optgroup>`:''}</select><button type="button" class="ghost" data-tv="${k}">Test</button></span></label>`).join('')}
  <div class="srow wide"><span><b>Offline audio</b><small id="offInfo">Audio is saved as you play. Download everything to use the app fully offline.</small></span><button type="button" class="ghost" id="offDl">Download</button></div>
+ <div class="srow wide" style="display:block"><b>Sync across devices</b><div id="syncBox"></div></div>
  <div class="srow wide"><span><b>Backup</b><small id="bkInfo">Your progress is saved on this device. Save a backup file to move it to another device.</small></span><span style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end"><button type="button" class="ghost" id="bkSave">Save file</button><button type="button" class="ghost" id="bkLoad">Load file</button><input type="file" id="bkFile" accept=".json,application/json" hidden></span></div>`;
  $('setRate').oninput=e=>{s.rate=+e.target.value;$('rateV').textContent=Math.round(s.rate*100)+'%';save()};
  $('setAuto').onchange=e=>{s.auto=e.target.checked;save()};
@@ -1149,7 +1200,7 @@ function openSettings(){const s=S.set;lastFocus=document.activeElement;
  $('setGoal').onchange=e=>{s.goal=+e.target.value;save();topbar()};
  document.querySelectorAll('[data-voice]').forEach(x=>x.onchange=()=>{s[x.dataset.voice]=x.value;s.vPicked=true;save()});
  document.querySelectorAll('[data-tv]').forEach(b=>b.onclick=e=>{e.preventDefault();stopAudio();b.dataset.tv==='vNick'?say('Hallo Yulu! Ich bin Stefan, dein Lehrer.',s.rate,s.vNick):say('Hallo Stefan! Ich bin Yulu. Ich lerne Deutsch.',s.rate,s.vJudy)});
- $('offDl').onclick=()=>offlineAll($('offDl'),$('offInfo'));
+ syncUI();$('offDl').onclick=()=>offlineAll($('offDl'),$('offInfo'));
  $('bkSave').onclick=()=>{const b=new Blob([JSON.stringify({app:'fuchs-hase',v:1,saved:new Date().toISOString(),S})],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=`fuchs-hase-progress-${new Date().toISOString().slice(0,10)}.json`;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);$('bkInfo').textContent='Backup file saved.'};
  $('bkLoad').onclick=()=>$('bkFile').click();
  $('bkFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const d=JSON.parse(await f.text());const r=d.S||d;if(typeof r.xp!=='number'||!r.srs)throw 0;
