@@ -1,0 +1,16 @@
+{
+  "name": "Fuchs und Hase Deutsch",
+  "short_name": "Fuchs & Hase",
+  "description": "Learn German from A1 to B2 with Stefan the fox and Yulu the bunny.",
+  "lang": "en",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#fff6e6",
+  "theme_color": "#2446c8",
+  "icons": [
+    {"src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png"},
+    {"src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
+}
